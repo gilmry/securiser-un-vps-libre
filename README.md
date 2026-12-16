@@ -43,3 +43,6 @@ rythme de ce que nous éprouvons.
 
 MIT, voir `LICENSE`. Auteur : Gilles Maury, dans le cadre de la Méthode Maury
 (logiciel sobre, durable et transmissible).
+
+
+> **Projet gelé le 2026-12-16.** Les GitHub Actions, Dependabot et ses alertes de sécurité sont désactivés pendant le jalon zéro ; rien n'est supprimé ni archivé. Reprise : sur décision du mainteneur en gate review, en rallumant Actions et Dependabot avant toute reprise du développement.
