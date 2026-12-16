@@ -15,9 +15,11 @@ bruit.
 | `article.txt` | Lire la stratégie et les pièges, avec un rappel de CyFun |
 | `RECETTE.txt` | La mettre en place pas à pas, avec vérification et retour arrière |
 | `METHODE-EXCLUSIONS-AIDE.txt` | Rendre AIDE lisible sans se créer d'angle mort |
-| `scripts/` | Métriques AIDE et Suricata, test d'écart Suricata / CrowdSec |
+| `scripts/` | Métriques AIDE et Suricata, test d'écart Suricata / CrowdSec, bilan Tetragon |
 | `deploiement/` | Déployer une configuration versionnée par copie, détecter la dérive |
 | `config/` | Exemples : règles d'alerte Prometheus, CrowdSec, cron des scans |
+| `config/confinement/` | Page de maintenance et route d'urgence Traefik pour confiner un projet (étape 9) |
+| `config/falco/`, `config/tetragon/` | Détection au niveau du noyau, avec profils AppArmor dédiés (étapes 10 et 11) |
 
 Commencez par `article.txt`, puis l'étape 0 de `RECETTE.txt` : elle dit en
 dix minutes si vous avez le même trou que nous.

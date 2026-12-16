@@ -1,0 +1,31 @@
+# Route d'urgence Traefik (fournisseur « file », dossier relu à chaud) : envoie tous les hôtes d'un
+# projet vers la page de maintenance. À écrire dans le dossier dynamique de Traefik au moment du
+# confinement, à retirer à la levée. Priorité très haute : elle passe devant toute route Docker.
+# Remplacer <projet>, <hôte-1>, <hôte-2> et <motif> (incident ou securite).
+http:
+  routers:
+    confinement-<projet>:
+      rule: "Host(`<hôte-1>`) || Host(`<hôte-2>`)"
+      entryPoints: [websecure]
+      priority: 1000000
+      middlewares: [confinement-<projet>-page]
+      service: maintenance@file
+      tls:
+        certResolver: letsencrypt
+  middlewares:
+    confinement-<projet>-page:
+      addPrefix:
+        prefix: "/<motif>"
+
+# Le service « maintenance » est un nginx (default.conf de ce dossier) déclaré une fois pour toutes :
+#   http:
+#     services:
+#       maintenance:
+#         loadBalancer:
+#           servers: [{url: "http://maintenance:8080"}]
+#     middlewares:
+#       maintenance-erreurs:          # page « indisponible » à la place des 502 et 504 bruts
+#         errors:
+#           status: ["502", "504"]
+#           service: maintenance
+#           query: "/erreur"

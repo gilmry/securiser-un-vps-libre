@@ -1,0 +1,3 @@
+# Règles locales de Falco, chargées après les règles fournies (falco_rules.yaml).
+# En observation : vide. Chaque exception née de l'observation s'écrit ici, avec sa raison et sa
+# date, jamais en désactivant une règle entière.

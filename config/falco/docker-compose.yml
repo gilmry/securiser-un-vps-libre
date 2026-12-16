@@ -1,0 +1,49 @@
+# Falco, phase 1 : observation.
+# Détection au niveau du noyau (pilote modern eBPF, compilé dans le binaire : ni module ni en-têtes),
+# conteneurs identifiés par la socket Docker. Aucune réponse automatique en phase 1 : les détections
+# comptent dans Prometheus, alertent en warning et passent par le SOC.
+#
+# Droits : ceux de la doc « least privileged » de Falco 0.45 (sys_admin parce que Docker ne sait pas
+# encore donner CAP_BPF et CAP_PERFMON seuls). Mesuré le 2026-12-16 avec le Docker du snap :
+# démarrage sans erreur, détection d'un shell interactif et d'une lecture de /etc/shadow dans un
+# conteneur d'essai.
+#
+# Mémoire : 42 Mo au repos, mais un pic de démarrage de 592 Mo (memory.peak, sans plafond). Mesuré
+# en prod le 2026-12-16 : tué (OOM) à 256 et 384 Mo, juste survivant à 512. Plafond à 768 Mo pour la
+# marge ; ne pas le baisser sans refaire la mesure.
+services:
+  falco:
+    # Monter : relire https://github.com/falcosecurity/falco/releases, changer étiquette et empreinte.
+    image: falcosecurity/falco:0.45.2@sha256:1562a643953f938e02f47319b5214d93a235f11f646d60e9b8a516fd5a64698e
+    container_name: falco
+    restart: unless-stopped
+    cap_drop: [ALL]
+    cap_add: [SYS_ADMIN, SYS_RESOURCE, SYS_PTRACE]
+    # Profil AppArmor dédié (falco-conteneur.apparmor, chargé avant ce compose) au lieu de docker-default,
+    # qui refusait la lecture des processus de l'hôte. pid: host : Falco lit le contexte des processus de
+    # l'hôte et active ses itérateurs BPF. Le dockerd du snap ne peut pas envoyer SIGTERM à un profil autre
+    # que docker-default : docker stop finit par un arrêt forcé (cgroup), sans perte (rien n'est écrit).
+    security_opt: [apparmor=falco-conteneur]
+    pid: host
+    stop_grace_period: 5s
+    mem_limit: 768m
+    volumes:
+      - /sys/kernel/tracing:/sys/kernel/tracing:ro
+      - /var/run/docker.sock:/host/var/run/docker.sock
+      - /proc:/host/proc:ro
+      - /etc:/host/etc:ro
+      - ./config-locale.yaml:/etc/falco/config.d/config-locale.yaml:ro
+      - ./regles-locales.yaml:/etc/falco/falco_rules.local.yaml:ro
+    # Métriques (8765) lues par Prometheus sur son réseau ; aucun port publié.
+    networks:
+      - supervision
+    # Les événements JSON restent dans le journal Docker : 5 x 20 Mo, de quoi tenir la semaine
+    # d'observation au bruit mesuré ; un script de bilan les relit.
+    logging:
+      driver: json-file
+      options: {max-size: "20m", max-file: "5"}
+
+networks:
+  supervision:
+    name: supervision
+    external: true
