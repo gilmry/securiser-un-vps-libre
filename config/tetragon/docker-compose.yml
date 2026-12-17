@@ -1,0 +1,56 @@
+# Tetragon, mode audit.
+# Observe au niveau du noyau (eBPF) : shells lancés dans un conteneur, écriture de binaires ou de
+# fichiers d'identité, lecture de secrets, connexions vers une adresse publique. Aucune action
+# d'application : les politiques ne portent que l'action Post. Rien n'est tué, rien n'est bloqué.
+#
+# Confinement : profil AppArmor dédié tetragon-conteneur,
+# construit le 2026-12-16 depuis un relevé en mode complain puis vérifié en enforce (0 refus au
+# démarrage, en détection, au redémarrage). Ni --privileged ni apparmor=unconfined.
+# Limite : docker exec est refusé par le profil du démon Docker du snap (ptrace vers un profil autre
+# que docker-default) ; le bilan lit le journal depuis l'hôte, Prometheus lit les métriques.
+#
+# Mémoire mesurée le 2026-12-16 : pic 273 Mo (cache compris), 130 Mo en régime. Plafond 512 Mo.
+services:
+  tetragon:
+    # Monter : relire https://github.com/cilium/tetragon/releases, changer étiquette et empreinte,
+    # rejouer l'essai du runbook (le profil AppArmor peut devoir suivre).
+    image: quay.io/cilium/tetragon:v1.8.0@sha256:5ed9088a1582131d71b06c98e0d549a37a71ae63ab13aabefc7a47553c822a9d
+    container_name: tetragon
+    restart: unless-stopped
+    pid: host
+    cgroup: host
+    security_opt:
+      - apparmor=tetragon-conteneur
+    cap_drop: [ALL]
+    cap_add: [SYS_ADMIN, BPF, PERFMON, SYS_RESOURCE, SYS_PTRACE, NET_ADMIN, DAC_READ_SEARCH, DAC_OVERRIDE, SYSLOG]
+    mem_limit: 512m
+    volumes:
+      - /sys/kernel:/sys/kernel
+      - /sys/fs/bpf:/sys/fs/bpf
+      - /sys/fs/cgroup:/sys/fs/cgroup:ro
+      - /sys/kernel/btf/vmlinux:/var/lib/tetragon/btf:ro
+      - ./politiques:/etc/tetragon/tetragon.tp.d:ro
+      - ./journal:/var/log/tetragon
+    command:
+      - /usr/bin/tetragon
+      - --export-filename=/var/log/tetragon/tetragon.log
+      - --export-file-max-size-mb=20
+      - --export-file-max-backups=5
+      # Filtre d'export (le journal seulement ; les métriques comptent tout) : tous les événements
+      # des politiques, et les exec de shells ou d'outils réseau dans un conteneur.
+      - >-
+        --export-allowlist={"event_set":["PROCESS_KPROBE"]}
+        {"event_set":["PROCESS_EXEC"],"container_id":[".+"],"binary_regex":["(^|/)(sh|bash|dash|ash|zsh|busybox|nc|ncat|socat)$$"]}
+      - --metrics-server=:2112
+      - --server-address=unix:///var/run/tetragon/tetragon.sock
+    # Métriques (2112) lues par Prometheus sur son réseau ; aucun port publié.
+    networks:
+      - supervision
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+networks:
+  supervision:
+    name: supervision
+    external: true

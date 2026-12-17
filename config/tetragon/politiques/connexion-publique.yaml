@@ -1,0 +1,25 @@
+# Tetragon, mode audit : action Post seulement, l'événement est publié,
+# rien n'est bloqué. Limité aux conteneurs (espace de noms PID hors de l'hôte). Ne jamais ajouter
+# Sigkill, Override, Signal ou NotifyEnforcer sans décision écrite.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: "connexion-publique"
+spec:
+  kprobes:
+  - call: "tcp_connect"
+    syscall: false
+    args:
+    - index: 0
+      type: "sock"
+    selectors:
+    - matchNamespaces:
+      - namespace: Pid
+        operator: NotIn
+        values: ["host_ns"]
+      matchArgs:
+      - index: 0
+        operator: "NotDAddr"
+        values: ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "::1/128", "fc00::/7", "fe80::/10"]
+      matchActions:
+      - action: Post

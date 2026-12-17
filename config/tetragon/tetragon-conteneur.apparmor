@@ -1,0 +1,78 @@
+# Profil AppArmor du conteneur Tetragon (mode audit, aucune action d'application).
+# Remplace le profil docker-default, trop étroit pour un agent eBPF, sans aller jusqu'à unconfined.
+# Construit le 2026-12-16 à partir d'un relevé en mode complain (audit.log), puis vérifié en enforce.
+#include <tunables/global>
+
+profile tetragon-conteneur flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+
+  # Capacités : exactement celles accordées par docker-compose.yml.
+  capability bpf,
+  capability perfmon,
+  capability sys_admin,
+  capability sys_resource,
+  capability sys_ptrace,
+  capability net_admin,
+  capability dac_read_search,
+  capability dac_override,
+  capability syslog,
+
+  # Réseau : métriques Prometheus (TCP) et socket gRPC locale (unix) ; netlink pour l'inventaire.
+  network inet stream,
+  network inet6 stream,
+  network unix,
+  network netlink raw,
+
+  # Lire l'état des autres processus (/proc/<pid>/ns, status), jamais les tracer.
+  ptrace (read),
+  signal (receive),
+  signal (send) peer=tetragon-conteneur,
+
+  # Binaires et données de l'image.
+  /usr/bin/tetragon mrix,
+  /usr/bin/tetra mrix,
+  /usr/bin/** mr,
+  /usr/lib/** mr,
+  /lib/** mr,
+  /etc/** r,
+  /var/lib/tetragon/** r,
+  /etc/tetragon/ r,
+  /etc/tetragon/** r,
+
+  # Ce que Tetragon écrit : export JSON, socket gRPC, objets BPF épinglés.
+  /var/log/tetragon/ rw,
+  /var/log/tetragon/** rwk,
+  /var/run/tetragon/ rw,
+  /var/run/tetragon/** rwk,
+  /run/tetragon/ rw,
+  /run/tetragon/** rwk,
+  /sys/fs/bpf/ r,
+  /sys/fs/bpf/** rwk,
+
+  # Ce que Tetragon lit pour charger ses programmes et rattacher les processus.
+  @{PROC}/ r,
+  @{PROC}/** r,
+  /sys/kernel/btf/ r,
+  /sys/kernel/btf/** r,
+  /sys/kernel/security/ r,
+  /sys/kernel/security/lsm r,
+  /sys/kernel/security/lockdown r,
+  /sys/kernel/tracing/** r,
+  /sys/kernel/debug/tracing/** r,
+  /sys/fs/cgroup/ r,
+  /sys/fs/cgroup/** r,
+  /sys/devices/system/cpu/** r,
+  /sys/bus/event_source/devices/** r,
+  /sys/devices/kprobe/** r,
+  /sys/devices/uprobe/** r,
+
+  # Interdits explicites : rien d'écrit dans /proc ni /sys hors bpffs, aucun montage.
+  deny @{PROC}/** wl,
+  deny @{PROC}/kcore rwklx,
+  deny @{PROC}/sysrq-trigger rwklx,
+  deny /sys/firmware/** rwklx,
+  deny /sys/kernel/security/** w,
+  deny mount,
+  deny umount,
+  deny pivot_root,
+}

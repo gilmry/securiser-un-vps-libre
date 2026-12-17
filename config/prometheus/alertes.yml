@@ -119,3 +119,47 @@ groups:
         annotations:
           summary: "eve.json depasse 1 Go"
           description: "Verifier la rotation des journaux et qu'aucun type d'evenement verbeux (flow, stats) n'a ete active."
+
+  # Detection au niveau du noyau (RECETTE.txt, etapes 10 et 11). En observation : warning seulement.
+  # Le second membre de chaque expression attrape la premiere detection : la serie nait a 1, et
+  # increase() ne voit rien sur une serie sans echantillon precedent.
+  - name: noyau
+    rules:
+      - alert: FalcoDetection
+        expr: >-
+          sum by (rule_name, priority) (increase(falcosecurity_falco_rules_matches_total[10m])) > 0
+          or sum by (rule_name, priority) (falcosecurity_falco_rules_matches_total
+                                           unless falcosecurity_falco_rules_matches_total offset 10m)
+        labels:
+          severity: warning
+        annotations:
+          summary: "Falco : regle {{ $labels.rule_name }} declenchee (priorite {{ $labels.priority }})"
+      - alert: FalcoEnPanne
+        expr: up{job="falco"} == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Falco ne repond plus : plus aucune detection au niveau du noyau"
+      - alert: FalcoPertesEvenements
+        expr: increase(falcosecurity_scap_n_drops_total[10m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Falco a perdu des evenements noyau (angle mort)"
+      - alert: TetragonPolitique
+        expr: >-
+          sum by (policy, binary) (increase(tetragon_policy_events_total{policy!="connexion-publique"}[10m])) > 0
+          or sum by (policy, binary) (tetragon_policy_events_total{policy!="connexion-publique"}
+                                      unless tetragon_policy_events_total offset 10m)
+        labels:
+          severity: warning
+        annotations:
+          summary: "Tetragon : politique {{ $labels.policy }} declenchee par {{ $labels.binary }} (audit, rien de bloque)"
+      - alert: TetragonEnPanne
+        expr: up{job="tetragon"} == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Tetragon ne repond plus"

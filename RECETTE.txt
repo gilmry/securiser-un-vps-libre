@@ -11,7 +11,8 @@ Règles avant de commencer
   - Une étape à la fois. On vérifie, puis on passe à la suivante.
   - Versionnez chaque fichier de configuration (étape 8) dès qu'il existe.
 
-Ordre conseillé : 0, 1, 2, 3, 4, puis 5, 6, 7. L'étape 8 accompagne tout.
+Ordre conseillé : 0, 1, 2, 3, 4, puis 5, 6, 7, puis 9, 10, 11. L'étape 8
+accompagne tout.
 
 État chez nous (dogfooding) : chaque étape porte une mention.
   [en production]  appliquée et vérifiée sur nos serveurs ;
@@ -341,10 +342,175 @@ Lancez derive.sh chaque semaine, ou faites-en une métrique.
 
 
 ------------------------------------------------------------------------
+ÉTAPE 9. PAGE DE MAINTENANCE ET CONFINEMENT D'UN PROJET
+------------------------------------------------------------------------
+[en production depuis décembre 2026 ; déclenchement manuel seulement]
+
+Objectif : pouvoir, en quelques secondes et sans rien supprimer, couper un
+projet suspect d'Internet et du reste de la machine, montrer aux visiteurs
+une page honnête, et garder de quoi comprendre ce qui s'est passé.
+
+Fichiers : config/confinement/
+
+  1. Un conteneur nginx « maintenance » toujours démarré, sur le réseau du
+     reverse proxy, avec default.conf et les trois pages : incident (après
+     une anomalie), securite (pendant un correctif), indisponible (quand un
+     backend répond 502 ou 504). Les deux premières répondent 503 avec
+     Retry-After, la troisième garde le code d'origine.
+  2. Le middleware maintenance-erreurs sur l'entrée HTTPS (voir le bas de
+     route-urgence.yml.exemple). Le 503 d'une application passe tel quel :
+     une API peut le renvoyer exprès.
+  3. Le geste de confinement, dans cet ordre :
+       a. écrire la route d'urgence (route-urgence.yml.exemple) dans le
+          dossier dynamique de Traefik : il la relit seul ;
+       b. pour chaque conteneur du projet : noter ses réseaux et ses alias
+          (docker inspect), le détacher de TOUS ses réseaux
+          (docker network disconnect), puis docker pause ;
+       c. geler les preuves dans un dossier root en 700 : docker inspect,
+          docker diff, docker top (avant la pause), journaux des 72
+          dernières heures, empreinte de l'image, puis un SHA256SUMS ;
+       d. vérifier que chaque hôte répond 503 avec la bonne page.
+  4. Tenez un catalogue fermé « projet, hôtes, conteneurs ». Laissez-en
+     dehors le reverse proxy, CrowdSec et la chaîne d'alerte.
+
+Pourquoi pause et pas stop : plus aucun processus ne tourne (un chiffrement
+en cours s'arrête), mais la mémoire reste en place pour l'analyse, et rien
+n'est supprimé. Il n'y a pas de copie mémoire sans CRIU : c'est un gel
+léger, assumé.
+
+La levée est toujours humaine. Faux positif : rebrancher les réseaux avec
+leurs alias, unpause, puis redémarrer les conteneurs (Traefik ne relit un
+conteneur Docker qu'à son démarrage), retirer la route. Incident réel : ne
+jamais reprendre un conteneur compromis ; reconstruire depuis une image
+saine, puis retirer la route.
+
+Piège vécu : un déploiement automatique (cron, docker compose up -d) peut
+relancer les conteneurs gelés. Le déploiement doit sauter un projet qui a
+un fichier d'état de confinement.
+
+Automatiser le déclenchement ? Seulement sur un signal sans ambiguïté
+(étapes 10 et 11), jamais sur un balayage ou une alerte réseau : sinon
+n'importe qui sur Internet a un bouton pour mettre votre site hors ligne.
+Chez nous, la voie automatique est écrite mais aucune règle ne la déclenche.
+
+Vérifier : sur un Traefik et une application jetables, confiner, constater
+le 503 et la page, constater que le conteneur ne joint plus rien, lever,
+constater le retour à 200.
+
+Retour arrière : supprimer la route, reconnecter, unpause.
+
+
+------------------------------------------------------------------------
+ÉTAPE 10. DÉTECTION AU NIVEAU DU NOYAU : FALCO, EN OBSERVATION
+------------------------------------------------------------------------
+[en observation depuis décembre 2026 : alertes seulement, rien d'armé]
+
+Objectif : voir ce qu'aucun journal d'application ne montre. Un shell
+lancé dans un conteneur, une lecture de /etc/shadow, un binaire inattendu.
+
+Fichiers : config/falco/
+
+  1. Vérifiez que le noyau a BTF : ls /sys/kernel/btf/vmlinux. Le pilote
+     modern eBPF est dans le binaire : ni module, ni en-têtes.
+  2. Chargez le profil AppArmor AVANT le conteneur :
+       sudo cp config/falco/falco-conteneur.apparmor /etc/apparmor.d/falco-conteneur
+       sudo apparmor_parser -r -W /etc/apparmor.d/falco-conteneur
+  3. docker compose up -d dans le dossier de config/falco.
+  4. Faites lire ses métriques (port 8765) par Prometheus, et alertez en
+     « warning » sur la hausse de falcosecurity_falco_rules_matches_total,
+     sur up == 0 et sur les pertes d'événements.
+
+Mémoire : Falco tient en 40 à 75 Mo au repos, mais son démarrage monte à
+près de 600 Mo. Un plafond à 256 Mo le fait tuer en boucle. Mesurez
+memory.peak avant de plafonner. Sur une machine de 1 Go, ne l'installez pas.
+
+Pourquoi un profil AppArmor dédié : sous le profil Docker par défaut,
+Falco se voit refuser la lecture des processus de l'hôte et devient en
+partie aveugle, sans le dire. Le désactiver (unconfined) serait l'excès
+inverse. La méthode tient en quatre temps :
+  a. un profil minimal en mode complain : tout est permis et journalisé ;
+  b. lire les accès dans /var/log/audit/audit.log (si auditd tourne, rien
+     n'arrive dans le journal du noyau) ;
+  c. écrire le profil : lecture là où l'outil observe, écriture presque
+     nulle part, refus explicites (écriture dans /proc, kcore, mount) ;
+  d. passer en enforce, rejouer démarrage, détection et redémarrage
+     jusqu'à zéro refus.
+
+Pièges vécus avec le Docker du snap d'Ubuntu :
+  - docker exec dans le conteneur est refusé, et docker stop finit par un
+    arrêt forcé : le démon n'envoie de signaux qu'au profil par défaut, et
+    son propre profil ne se modifie pas. Lisez les journaux et les
+    métriques à la place ;
+  - avec pid: host, les fichiers de l'image apparaissent sous leur chemin
+    de snapshot containerd : le profil fourni en tient compte.
+
+Observez au moins une semaine avant toute action automatique. Notez le
+bruit : les vérifications de santé lancent des shells en continu. C'est le
+parent du processus qui distingue le normal (runc) de l'anormal (votre
+application).
+
+Vérifier :
+    docker run --rm alpine:3 cat /etc/shadow
+doit lever la règle « Read sensitive file untrusted ».
+
+Retour arrière : docker compose down, puis
+    sudo apparmor_parser -R /etc/apparmor.d/falco-conteneur
+
+
+------------------------------------------------------------------------
+ÉTAPE 11. TETRAGON EN MODE AUDIT
+------------------------------------------------------------------------
+[en audit depuis décembre 2026 : action Post seulement, rien n'est bloqué]
+
+Objectif : des politiques écrites à la main sur ce qui ne doit jamais
+arriver dans un conteneur, avec un chemin vers le blocage le jour où le
+bruit est connu. Tetragon fonctionne très bien sans Kubernetes : le champ
+process.docker porte l'identifiant du conteneur.
+
+Fichiers : config/tetragon/, scripts/tetragon-bilan.sh
+
+  1. Chargez le profil AppArmor, même méthode qu'à l'étape 10 :
+       sudo cp config/tetragon/tetragon-conteneur.apparmor /etc/apparmor.d/tetragon-conteneur
+       sudo apparmor_parser -r -W /etc/apparmor.d/tetragon-conteneur
+  2. docker compose up -d dans config/tetragon. Les trois politiques
+     d'exemple ne visent que les conteneurs, toutes en action Post :
+       - ecriture-sensible : écriture dans les dossiers de binaires,
+         passwd, shadow, sudoers, ld.so.preload, .ssh de root ;
+       - lecture-secrets : lecture de shadow, des clés SSH de root, de
+         l'environnement du PID 1 ;
+       - connexion-publique : connexion TCP vers une adresse non privée.
+         Elle sert au bilan, pas à alerter : vos sondes, vos envois de
+         courriel et vos outils de stockage sortent en permanence.
+  3. Le filtre d'export ne garde dans le journal que les événements de
+     politique et les shells ou outils réseau lancés dans un conteneur.
+     Les métriques (port 2112), elles, comptent tout.
+  4. Alertez en « warning » sur tetragon_policy_events_total (hors
+     connexion-publique), sur up == 0 et sur les pertes du tampon.
+  5. Lisez le bilan :
+       sudo ./scripts/tetragon-bilan.sh 24
+
+Mémoire mesurée : pic d'environ 270 Mo au démarrage, 100 à 130 Mo ensuite.
+
+Vers le blocage : deux semaines sans faux positif sur une politique, une
+décision écrite, puis seulement l'action Sigkill sur cette politique-là.
+Les meilleures candidates : écriture dans un dossier de binaires ou dans
+ld.so.preload depuis un conteneur. Rien de légitime ne le fait en
+production.
+
+Vérifier :
+    docker run --rm alpine:3 sh -c 'cat /etc/shadow; echo x > /usr/bin/t; nc -w2 1.1.1.1 443'
+doit produire trois événements avec l'action KPROBE_ACTION_POST.
+
+Retour arrière : docker compose down, puis
+    sudo apparmor_parser -R /etc/apparmor.d/tetragon-conteneur
+
+
+------------------------------------------------------------------------
 ET ENSUITE
 ------------------------------------------------------------------------
 
-Les outils couvrent surtout Protéger et Détecter. Pour Gouverner, Répondre
-et Récupérer, il faut des documents : qui fait quoi, que faire en cas
+Les étapes 0 à 8 couvrent surtout Protéger et Détecter ; les étapes 9 à 11
+ouvrent Répondre. Pour Gouverner, Répondre jusqu'au bout et Récupérer, il
+faut des documents : qui fait quoi, que faire en cas
 d'incident, comment restaurer. Et un exercice de restauration réel, au
 moins une fois par an.
