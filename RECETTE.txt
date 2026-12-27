@@ -506,11 +506,51 @@ Retour arrière : docker compose down, puis
 
 
 ------------------------------------------------------------------------
+ÉTAPE 12. RÉPÉTER SUR UNE MACHINE VIRTUELLE, REDÉMARRAGE COMPRIS
+------------------------------------------------------------------------
+[répété en décembre 2026, sur Debian 13]
+
+Objectif : découvrir les défauts d'une configuration avant de louer ou de
+toucher un serveur. Un conteneur ne suffit pas : il n'a ni noyau à lui, ni
+pare-feu, ni redémarrage.
+
+  1. Prenez l'image cloud officielle de votre distribution, vérifiez sa
+     somme, et donnez-lui la taille du serveur visé (cœurs, mémoire, disque).
+  2. Lancez-la avec QEMU/KVM, SSH renvoyé sur 127.0.0.1 seulement :
+       -nic user,model=virtio,hostfwd=tcp:127.0.0.1:2222-:22
+     Si QEMU tourne dans un conteneur, donnez-lui le réseau de l'hôte.
+     Derrière un pont Docker, vos connexions arrivent en 172.17.x : votre
+     pare-feu les refuse, puis Docker crée ce même réseau dans la machine.
+  3. Lisez l'empreinte de la clé d'hôte dans la console, jamais par le
+     réseau, et comparez-la avant la première connexion.
+  4. Jouez votre configuration, puis rejouez-la : le second passage ne doit
+     rien changer.
+  5. Redémarrez, et regardez ce qui revient seul, ce qui ne revient pas, et
+     ce qui revient sans protection.
+
+Ce que notre première répétition a trouvé, que la relecture n'avait pas vu :
+  - un dossier de configuration absent d'une installation neuve ;
+  - un contrôle de dérive qui échouait toujours, faute de lire une valeur en
+    mode vérification ;
+  - un outil téléchargé au moment du déploiement, et son dépôt en panne ce
+    jour-là : ce dont dépend un correctif urgent se garde chez soi.
+
+Vérifier : que la porte est fermée, pas que le fichier dit qu'elle l'est. Un
+passage interrompu peut écrire la configuration de SSH sans la recharger.
+Hors de toute connexion déjà ouverte :
+    ssh -o ControlPath=none -o BatchMode=yes utilisateur@serveur true
+doit être refusé si vous exigez un second facteur. Les options de ce test se
+mettent en premier : ssh garde la première valeur qu'il lit.
+
+Retour arrière : supprimez la machine virtuelle.
+
+
+------------------------------------------------------------------------
 ET ENSUITE
 ------------------------------------------------------------------------
 
 Les étapes 0 à 8 couvrent surtout Protéger et Détecter ; les étapes 9 à 11
-ouvrent Répondre. Pour Gouverner, Répondre jusqu'au bout et Récupérer, il
+ouvrent Répondre ; l'étape 12 sert à toutes. Pour Gouverner, Répondre jusqu'au bout et Récupérer, il
 faut des documents : qui fait quoi, que faire en cas
 d'incident, comment restaurer. Et un exercice de restauration réel, au
 moins une fois par an.
