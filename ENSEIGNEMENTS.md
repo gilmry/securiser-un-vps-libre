@@ -10,7 +10,8 @@ pour lui, à cette date : rejouez l'épreuve chez le vôtre.
 
 **Un droit que vous n'avez pas donné n'est pas toujours refusé.** Chez l'hébergeur testé, le propriétaire de l'espace S3
 gardait des droits absents de la politique. Écrivez des refus explicites.
-*Vérifier :* avec la clé du serveur, essayez de lire, d'écraser puis d'effacer une copie. Tout doit être refusé, sauf déposer.
+*Vérifier :* avec la clé du serveur, lire et effacer une copie doivent être refusés, version précise comprise. Écraser est
+accepté, car c'est un dépôt : il faut donc des versions activées, et la première doit rester lisible et identique.
 
 **Un verrou « governance » peut céder au simple droit d'effacer.** Préférez le mode strict (« compliance »).
 *Attention :* un verrou strict ne se retire plus, même par vous. Essayez-le un jour avant de le poser pour trente, et
@@ -55,10 +56,14 @@ comment, et une alerte qui le dit.
 ## 5. Filtrer les entrées
 
 **Un filtre en service n'est pas un filtre qui filtre.** Le nôtre tournait sans avoir chargé ses règles.
-*Vérifier :* envoyez du dehors une requête interdite après chaque pose, et attendez le refus.
+*Vérifier :* après chaque pose, envoyez du dehors une requête permise et une interdite. La première doit passer, la seconde
+être refusée. Il faut les deux : avec un contrat illisible, CrowdSec 1.8.3 se disait en bonne santé et refusait tout, donc la
+requête interdite seule semblait donner raison au filtre.
 
 **Le message complet du filtre recopie la valeur refusée.** Un mot de passe mal placé peut finir dans vos journaux. Ne
-journalisez que le nom du champ.
+journalisez que le nom du champ. Cela ne suffit pas : le journal d'accès du proxy et la base d'alertes de CrowdSec gardent
+aussi l'adresse complète, donc ce qui suit le « ? ».
+*Vérifier :* envoyez une valeur témoin inventée, puis cherchez-la dans tous les journaux et dans cette base.
 
 **Le filtre télécharge ses règles au démarrage.** Gardez-en une copie, pour repartir sans réseau.
 
@@ -84,7 +89,9 @@ La plupart de nos faux résultats venaient de l'épreuve, pas du serveur.
 - **Pas de `commande | grep -q motif` sous `set -o pipefail`** pour prouver une absence (voir l'étape 12). Passez par un fichier :
 
       commande > sortie.txt
-      ! grep -q motif sortie.txt
+      if grep -q motif sortie.txt; then echo "présent"; exit 1; fi
+
+  N'écrivez pas `! grep …` seul : sous `set -e`, une commande précédée de `!` n'arrête jamais le script.
 
 - **Attendez un état, pas une durée.** Un délai fixe trop court donne un échec sans panne.
 - **Une seule connexion SSH partagée à la fois.** Deux connexions maîtresses sur la même prise, et l'ancienne coupe la
