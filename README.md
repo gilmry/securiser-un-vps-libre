@@ -14,6 +14,7 @@ bruit.
 |---|---|
 | `article.txt` | Lire la stratégie et les pièges, avec un rappel de CyFun |
 | `RECETTE.txt` | La mettre en place pas à pas, avec vérification et retour arrière |
+| `ovh/` | Partir de zéro chez OVHcloud : ce que vous faites dans la console, puis location par OpenTofu et socle par Ansible |
 | `ENSEIGNEMENTS.md` | Ce que nos essais ont appris : sauvegarder, restaurer, filtrer, alerter, et tester sans se tromper |
 | `METHODE-EXCLUSIONS-AIDE.txt` | Rendre AIDE lisible sans se créer d'angle mort |
 | `scripts/` | Métriques AIDE et Suricata, test d'écart Suricata / CrowdSec, bilan Tetragon |

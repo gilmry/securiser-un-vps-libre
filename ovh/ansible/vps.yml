@@ -1,0 +1,165 @@
+# Socle d'un serveur unique sous Debian 13 : correctifs automatiques, SSH par clé, pare-feu, Docker.
+# Rejouable : un second passage ne doit rien changer.
+- name: Socle du serveur
+  hosts: vps
+  become: true
+
+  vars:
+    # ports_publics et ssh_sources_ufw se règlent dans inventaire.ini : écrits ici, ils l'emporteraient
+    # sur l'inventaire. Par défaut : 80 et 443, et SSH laissé au pare-feu de l'hébergeur.
+    docker_cle_empreinte: 9DC858229FC7DD38854AE2D88D81803C0EBFCD88
+
+  module_defaults:
+    ansible.builtin.apt:
+      lock_timeout: 900 # une machine neuve installe d'abord ses correctifs
+
+  tasks:
+    - name: Exiger Debian 13
+      ansible.builtin.assert:
+        that: ansible_facts.distribution == "Debian" and ansible_facts.distribution_major_version == "13"
+        fail_msg: Playbook écrit et essayé pour Debian 13 seulement.
+
+    - name: Attendre la fin du premier démarrage
+      ansible.builtin.command: cloud-init status --wait
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Installer les paquets du socle
+      ansible.builtin.apt:
+        name: [ufw, unattended-upgrades, needrestart, ca-certificates, curl, gnupg, jq]
+        update_cache: true
+        cache_valid_time: 3600
+
+    # ── Correctifs et journaux ────────────────────────────────────────────────
+    - name: Correctifs de sécurité automatiques
+      ansible.builtin.copy:
+        dest: /etc/apt/apt.conf.d/20auto-upgrades
+        content: |
+          APT::Periodic::Update-Package-Lists "1";
+          APT::Periodic::Unattended-Upgrade "1";
+          APT::Periodic::AutocleanInterval "7";
+        mode: "0644"
+
+    - name: Dossiers de réglages absents d'une installation neuve
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop: [/etc/systemd/journald.conf.d, /etc/docker, /etc/apt/keyrings]
+
+    - name: Journal conservé après un redémarrage, et borné
+      ansible.builtin.copy:
+        dest: /etc/systemd/journald.conf.d/10-vps.conf
+        content: |
+          [Journal]
+          Storage=persistent
+          SystemMaxUse=500M
+        mode: "0644"
+      notify: Redémarrer journald
+
+    # ── SSH ───────────────────────────────────────────────────────────────────
+    # Préfixe 10 : sshd garde la première valeur lue, donc avant celles de cloud-init.
+    - name: SSH par clé seulement
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/10-vps.conf
+        content: |
+          AuthenticationMethods publickey
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          PermitRootLogin no
+          AllowUsers {{ ansible_user }}
+          MaxAuthTries 3
+          LoginGraceTime 30
+          X11Forwarding no
+          AllowAgentForwarding no
+        mode: "0644"
+        validate: /usr/sbin/sshd -t -f %s
+      notify: Recharger sshd
+
+    # ── Pare-feu ──────────────────────────────────────────────────────────────
+    # Commandes ufw plutôt qu'un module tiers : rien d'autre à télécharger qu'Ansible lui-même.
+    - name: Admettre SSH avant de fermer le reste
+      ansible.builtin.command: ufw allow proto tcp from {{ item }} to any port 22
+      loop: "{{ ssh_sources_ufw | default(['any']) }}"
+      register: ufw_ssh
+      changed_when: "'existing' not in ufw_ssh.stdout"
+
+    - name: Admettre les ports publics
+      ansible.builtin.command: ufw allow {{ item }}/tcp
+      loop: "{{ ports_publics | default([80, 443]) }}"
+      register: ufw_ports
+      changed_when: "'existing' not in ufw_ports.stdout"
+
+    - name: Lire l'état du pare-feu
+      ansible.builtin.command: ufw status verbose
+      register: ufw_etat
+      changed_when: false
+      check_mode: false
+
+    - name: Refuser tout le reste
+      ansible.builtin.shell: ufw default deny incoming && ufw --force enable
+      when: "'Status: active' not in ufw_etat.stdout or 'deny (incoming)' not in ufw_etat.stdout"
+      changed_when: true
+
+    # ── Docker ────────────────────────────────────────────────────────────────
+    - name: Clé du dépôt Docker
+      ansible.builtin.get_url:
+        url: https://download.docker.com/linux/debian/gpg
+        dest: /etc/apt/keyrings/docker.asc
+        mode: "0644"
+
+    - name: Lire l'empreinte de cette clé
+      ansible.builtin.command: gpg --show-keys --with-colons /etc/apt/keyrings/docker.asc
+      register: docker_cle
+      changed_when: false
+      check_mode: false
+
+    - name: Refuser une autre clé que celle attendue
+      ansible.builtin.assert:
+        that: docker_cle.stdout is search('^fpr:+' ~ docker_cle_empreinte ~ ':', multiline=true)
+        fail_msg: La clé du dépôt Docker n'a pas l'empreinte attendue, rien n'est installé.
+
+    - name: Dépôt Docker
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list.d/docker.sources
+        content: |
+          Types: deb
+          URIs: https://download.docker.com/linux/debian
+          Suites: {{ ansible_facts.distribution_release }}
+          Components: stable
+          Signed-By: /etc/apt/keyrings/docker.asc
+        mode: "0644"
+      register: docker_depot
+
+    # Un port publié par Docker passe devant ufw. Ces deux réglages le lient à 127.0.0.1 par défaut :
+    # il faut écrire 0.0.0.0 pour l'ouvrir, donc le vouloir.
+    - name: Réglages de Docker
+      ansible.builtin.copy:
+        dest: /etc/docker/daemon.json
+        content: "{{ reglages | to_nice_json }}\n"
+        mode: "0644"
+      vars:
+        reglages:
+          ip: 127.0.0.1
+          default-network-opts:
+            bridge:
+              com.docker.network.bridge.host_binding_ipv4: 127.0.0.1
+          log-driver: local
+          log-opts: { max-size: 20m, max-file: "5" }
+          live-restore: true
+          no-new-privileges: true
+      notify: Redémarrer Docker
+
+    - name: Installer Docker
+      ansible.builtin.apt:
+        name: [docker-ce, docker-ce-cli, containerd.io, docker-compose-plugin]
+        update_cache: "{{ docker_depot.changed }}"
+
+  handlers:
+    - name: Redémarrer journald
+      ansible.builtin.systemd_service: { name: systemd-journald, state: restarted }
+    - name: Recharger sshd
+      ansible.builtin.systemd_service: { name: ssh, state: reloaded }
+    - name: Redémarrer Docker
+      ansible.builtin.systemd_service: { name: docker, state: restarted }

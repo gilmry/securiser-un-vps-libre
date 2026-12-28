@@ -1,0 +1,9 @@
+# Copier vers vps.tfvars. Ce fichier contient votre adresse : il n'entre pas dans git.
+nom     = "vps"
+region  = "GRA11"
+gabarit = "d2-4"
+
+# Votre adresse publique, suivie de /32. Pour la connaître : curl -4 https://ifconfig.me
+ssh_sources = ["203.0.113.10/32"]
+
+ports_publics = [80, 443]
