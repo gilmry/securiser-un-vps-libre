@@ -106,6 +106,9 @@ Gardez la console de secours ouverte la première fois. Puis vérifiez, sur le s
     ssh -o UserKnownHostsFile=known_hosts debian@<adresse> sudo ufw status verbose
     nmap -Pn -p 22,80,443,5432 <adresse>    # 22 fermé hors de ssh_sources
 
+Certains réseaux acceptent les connexions à la place du serveur, et tous les ports y paraissent ouverts. Sondez d'abord un port où rien
+n'écoute, par exemple 5999 : s'il paraît ouvert, recommencez depuis un autre réseau.
+
 **Docker et le pare-feu.** Un port publié par Docker passe devant ufw. Ici, `ports: "8080:80"` n'écoute que sur 127.0.0.1. Pour ouvrir un
 port, il faut l'écrire, `"0.0.0.0:443:443"`, et l'avoir dans `ports_publics`.
 
