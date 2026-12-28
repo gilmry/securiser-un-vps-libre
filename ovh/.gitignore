@@ -1,0 +1,8 @@
+# Rien de ce qui est propre à votre serveur n'entre dans git.
+ovh.env
+*.tfvars
+*.tfstate*
+*.tfplan
+.terraform/
+known_hosts
+inventaire.ini
